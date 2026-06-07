@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Store Manager</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  * { font-family: 'Inter', sans-serif; }
+  body { background: #f5f7fb; }
+  .sidebar-link { display:flex; align-items:center; gap:.75rem; padding:.75rem 1rem; border-radius:.5rem; color:#cbd5e1; cursor:pointer; transition:all .2s; }
+  .sidebar-link:hover { background:#1e293b; color:#fff; }
+  .sidebar-link.active { background:#3b82f6; color:#fff; }
+  .stat-card { background:#fff; border-radius:1rem; padding:1.5rem; box-shadow:0 1px 3px rgba(0,0,0,.05); }
+  .badge { padding:.25rem .6rem; border-radius:9999px; font-size:.75rem; font-weight:600; }
+  .badge-green { background:#dcfce7; color:#166534; }
+  .badge-red   { background:#fee2e2; color:#991b1b; }
+  .badge-yellow{ background:#fef3c7; color:#92400e; }
+  .badge-blue  { background:#dbeafe; color:#1e40af; }
+  .btn-primary { background:#3b82f6; color:#fff; padding:.5rem 1rem; border-radius:.5rem; font-weight:600; transition:all .2s; }
+  .btn-primary:hover { background:#2563eb; }
+  .btn-danger { background:#ef4444; color:#fff; padding:.4rem .75rem; border-radius:.4rem; font-size:.85rem; }
+  .btn-secondary{ background:#e5e7eb; color:#111827; padding:.4rem .75rem; border-radius:.4rem; font-size:.85rem; }
+  table { width:100%; }
+  th { text-align:left; padding:.75rem; font-size:.75rem; font-weight:600; color:#6b7280; text-transform:uppercase; background:#f9fafb; }
+  td { padding:.85rem .75rem; border-top:1px solid #f3f4f6; font-size:.9rem; }
+  .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.5); display:flex; align-items:center; justify-content:center; z-index:50; }
+  .modal { background:#fff; border-radius:1rem; padding:1.5rem; max-width:600px; width:90%; max-height:90vh; overflow:auto; }
+  input,select,textarea { border:1px solid #d1d5db; border-radius:.5rem; padding:.5rem .75rem; width:100%; font-size:.9rem; }
+  input:focus,select:focus,textarea:focus { outline:none; border-color:#3b82f6; box-shadow:0 0 0 3px rgba(59,130,246,.15); }
+  label { font-size:.85rem; font-weight:500; color:#374151; margin-bottom:.3rem; display:block; }
+  .toast { position:fixed; top:1.5rem; right:1.5rem; background:#111827; color:#fff; padding:.75rem 1.25rem; border-radius:.5rem; z-index:100; font-size:.9rem; }
+  .config-banner { background:#fef3c7; border:1px solid #f59e0b; color:#92400e; padding:1rem; border-radius:.75rem; margin-bottom:1rem; font-size:.9rem; }
+</style>
+</head>
+<body>
+
+<!-- ============== APP SHELL ============== -->
+<div id="app" class="flex h-screen overflow-hidden">
+
+  <!-- Sidebar -->
+  <aside class="w-64 bg-slate-900 text-white p-5 flex flex-col">
+    <div class="flex items-center gap-3 mb-8">
+      <div class="w-10 h-10 bg-blue-500 rounded-lg flex items-center justify-center text-xl">🏪</div>
+      <div>
+        <div class="font-bold text-lg">Store Manager</div>
+        <div class="text-xs text-slate-400">v1.0</div>
+      </div>
+    </div>
+    <nav class="flex-1 space-y-1">
+      <div class="sidebar-link active" data-page="dashboard">📊 <span>Dashboard</span></div>
+      <div class="sidebar-link" data-page="products">📦 <span>Products</span></div>
+      <div class="sidebar-link" data-page="categories">🏷️ <span>Categories</span></div>
+      <div class="sidebar-link" data-page="suppliers">🚚 <span>Suppliers</span></div>
+      <div class="sidebar-link" data-page="customers">👥 <span>Customers</span></div>
+      <div class="sidebar-link" data-page="orders">🧾 <span>Orders / Sales</span></div>
+      <div class="sidebar-link" data-page="pos">💳 <span>New Sale (POS)</span></div>
+      <div class="sidebar-link" data-page="expenses">💸 <span>Expenses</span></div>
+      <div class="sidebar-link" data-page="settings">⚙️ <span>Settings</span></div>
+    </nav>
+    <div class="text-xs text-slate-500 pt-4 border-t border-slate-700">
+      <div id="connection-status">⚪ Not connected</div>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="flex-1 overflow-auto p-8">
+    <div id="page-content"></div>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+
+<script>
+/* =====================================================================
+   CONFIG — paste your Supabase credentials here OR enter them in Settings
+===================================================================== */
+let SUPABASE_URL = localStorage.getItem('SUPABASE_URL') || '';
+let SUPABASE_KEY = localStorage.getItem('SUPABASE_KEY') || '';
+let supa = null;
+
+function initSupabase() {
+  if (SUPABASE_URL && SUPABASE_KEY) {
+    supa = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    document.getElementById('connection-status').textContent = '🟢 Connected';
+  } else {
+    document.getElementById('connection-status').textContent = '🔴 Not configured';
+  }
+}
+initSupabase();
+
+/* =====================================================================
+   UTILITIES
+===================================================================== */
+const $ = (sel) => document.querySelector(sel);
+const fmt = (n) => '$' + Number(n || 0).toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2});
+const fmtDate = (d) => new Date(d).toLocaleDateString();
+const fmtDateTime = (d) => new Date(d).toLocaleString();
+
+function toast(msg, type='success') {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  if (type==='error') el.style.background = '#dc2626';
+  el.textContent = msg;
+  document.getElementById('toast-root').appendChild(el);
+  setTimeout(()=>el.remove(), 3000);
+}
+
+function openModal(html) {
+  document.getElementById('modal-root').innerHTML =
+    `<div class="modal-backdrop" onclick="if(event.target===this)closeModal()"><div class="modal">${html}</div></div>`;
+}
+function closeModal() { document.getElementById('modal-root').innerHTML = ''; }
+
+async function requireSupa() {
+  if (!supa) { toast('Configure Supabase first (Settings page)', 'error'); return false; }
+  return true;
+}
+
+/* =====================================================================
+   ROUTER
+===================================================================== */
+const pages = {};
+document.querySelectorAll('.sidebar-link').forEach(link => {
+  link.onclick = () => {
+    document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
+    link.classList.add('active');
+    const page = link.dataset.page;
+    pages[page]?.();
+  };
+});
+
+/* =====================================================================
+   DASHBOARD
+===================================================================== */
+pages.dashboard = async function() {
+  const root = $('#page-content');
+  root.innerHTML = `
+    <h1 class="text-3xl font-bold mb-1">Dashboard</h1>
+    <p class="text-gray-500 mb-6">Welcome back! Here's what's happening in your store.</p>
+    ${!supa ? '<div class="config-banner">⚠️ Supabase is not configured. Go to <b>Settings</b> to enter your project URL and anon key.</div>' : ''}
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div class="stat-card"><div class="text-sm text-gray-500">Total Revenue</div><div class="text-2xl font-bold mt-1" id="s-rev">—</div></div>
+      <div class="stat-card"><div class="text-sm text-gray-500">Orders</div><div class="text-2xl font-bold mt-1" id="s-orders">—</div></div>
+      <div class="stat-card"><div class="text-sm text-gray-500">Products</div><div class="text-2xl font-bold mt-1" id="s-products">—</div></div>
+      <div class="stat-card"><div class="text-sm text-gray-500">Low-Stock Items</div><div class="text-2xl font-bold mt-1 text-red-600" id="s-low">—</div></div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="stat-card"><h3 class="font-semibold mb-3">Sales — Last 7 days</h3><canvas id="chart-sales" height="120"></canvas></div>
+      <div class="stat-card">
+        <h3 class="font-semibold mb-3">Recent Orders</h3>
+        <div id="recent-orders" class="text-sm">Loading…</div>
+      </div>
+    </div>
+  `;
+  if (!supa) return;
+
+  const [{data:orders}, {data:products}] = await Promise.all([
+    supa.from('orders').select('*').order('order_date', {ascending:false}),
+    supa.from('products').select('*'),
+  ]);
+
+  const totalRev = (orders||[]).reduce((s,o)=>s+Number(o.total||0),0);
+  $('#s-rev').textContent = fmt(totalRev);
+  $('#s-orders').textContent = (orders||[]).length;
+  $('#s-products').textContent = (products||[]).length;
+  $('#s-low').textContent = (products||[]).filter(p => p.stock_quantity <= p.low_stock_threshold).length;
+
+  // Recent orders
+  const ro = (orders||[]).slice(0,5).map(o => `
+    <div class="flex justify-between py-2 border-b last:border-0">
+      <div><div class="font-medium">${o.order_number}</div><div class="text-xs text-gray-500">${fmtDateTime(o.order_date)}</div></div>
+      <div class="font-semibold">${fmt(o.total)}</div>
+    </div>`).join('') || '<div class="text-gray-400">No orders yet</div>';
+  $('#recent-orders').innerHTML = ro;
+
+  // Sales chart last 7 days
+  const days = Array.from({length:7}, (_,i)=>{ const d=new Date(); d.setDate(d.getDate()-(6-i)); return d; });
+  const labels = days.map(d => d.toLocaleDateString(undefined,{month:'short',day:'numeric'}));
+  const data = days.map(d => (orders||[]).filter(o => new Date(o.order_date).toDateString()===d.toDateString())
+    .reduce((s,o)=>s+Number(o.total||0),0));
+  new Chart(document.getElementById('chart-sales'), {
+    type:'line',
+    data:{ labels, datasets:[{ label:'Revenue', data, borderColor:'#3b82f6', backgroundColor:'rgba(59,130,246,.15)', fill:true, tension:.3 }]},
+    options:{ plugins:{legend:{display:false}}, scales:{y:{beginAtZero:true}} }
+  });
+};
+
+/* =====================================================================
+   PRODUCTS
+===================================================================== */
+pages.products = async function() {
+  const root = $('#page-content');
+  root.innerHTML = `
+    <div class="flex justify-between items-center mb-6">
+      <div><h1 class="text-3xl font-bold">Products</h1><p class="text-gray-500">Manage your inventory</p></div>
+      <button class="btn-primary" onclick="productModal()">+ New Product</button>
+    </div>
+    <div class="stat-card overflow-x-auto">
+      <input id="prod-search" placeholder="🔍 Search by name or SKU..." class="mb-4 max-w-sm" oninput="renderProducts()" />
+      <table>
+        <thead><tr><th>SKU</th><th>Name</th><th>Category</th><th>Cost</th><th>Price</th><th>Stock</th><th>Status</th><th></th></tr></thead>
+        <tbody id="prod-tbody"><tr><td colspan="8" class="text-center text-gray-400">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  `;
+  if (!await requireSupa()) return;
+  await renderProducts();
+};
+
+window._cache = { products:[], categories:[], suppliers:[] };
+
+async function renderProducts() {
+  const {data:products} = await supa.from('products').select('*, categories(name), suppliers(name)').order('created_at',{ascending:false});
+  window._cache.products = products || [];
+  const search = ($('#prod-search')?.value||'').toLowerCase();
+  const filtered = window._cache.products.filter(p =>
+    p.name.toLowerCase().includes(search) || (p.sku||'').toLowerCase().includes(search));
+  $('#prod-tbody').innerHTML = filtered.map(p => {
+    const low = p.stock_quantity <= p.low_stock_threshold;
+    return `<tr>
+      <td class="font-mono text-xs">${p.sku}</td>
+      <td class="font-medium">${p.name}</td>
+      <td>${p.categories?.name || '—'}</td>
+      <td>${fmt(p.cost_price)}</td>
+      <td class="font-semibold">${fmt(p.selling_price)}</td>
+      <td><span class="${low?'text-red-600 font-semibold':''}">${p.stock_quantity}</span></td>
+      <td>${low ? '<span class="badge badge-red">Low Stock</span>' : '<span class="badge badge-green">OK</span>'}</td>
+      <td class="text-right">
+        <button class="btn-secondary" onclick='productModal(${JSON.stringify(p)})'>Edit</button>
+        <button class="btn-danger" onclick="deleteProduct('${p.id}')">Delete</button>
+      </td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" class="text-center text-gray-400 py-6">No products found</td></tr>';
+}
+
+async function productModal(p={}) {
+  const {data:cats} = await supa.from('categories').select('*');
+  const {data:sups} = await supa.from('suppliers').select('*');
+  openModal(`
+    <h2 class="text-xl font-bold mb-4">${p.id?'Edit':'New'} Product</h2>
+    <form id="prod-form" class="space-y-3">
+      <div class="grid grid-cols-2 gap-3">
+        <div><label>SKU *</label><input name="sku" value="${p.sku||''}" required></div>
+        <div><label>Barcode</label><input name="barcode" value="${p.barcode||''}"></div>
+      </div>
+      <div><label>Name *</label><input name="name" value="${p.name||''}" required></div>
+      <div><label>Description</label><textarea name="description" rows="2">${p.description||''}</textarea></div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label>Category</label><select name="category_id"><option value="">—</option>
+          ${(cats||[]).map(c=>`<option value="${c.id}" ${c.id===p.category_id?'selected':''}>${c.name}</option>`).join('')}
+        </select></div>
+        <div><label>Supplier</label><select name="supplier_id"><option value="">—</option>
+          ${(sups||[]).map(s=>`<option value="${s.id}" ${s.id===p.supplier_id?'selected':''}>${s.name}</option>`).join('')}
+        </select></div>
+      </div>
+      <div class="grid grid-cols-3 gap-3">
+        <div><label>Cost Price</label><input name="cost_price" type="number" step="0.01" value="${p.cost_price||0}"></div>
+        <div><label>Selling Price *</label><input name="selling_price" type="number" step="0.01" value="${p.selling_price||0}" required></div>
+        <div><label>Stock Qty</label><input name="stock_quantity" type="number" value="${p.stock_quantity||0}"></div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div><label>Low-Stock Threshold</label><input name="low_stock_threshold" type="number" value="${p.low_stock_threshold||5}"></div>
+        <div><label>Image URL</label><input name="image_url" value="${p.image_url||''}"></div>
+      </div>
+      <div class="flex justify-end gap-2 pt-3">
+        <button type="button" class="btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn-primary">${p.id?'Update':'Create'}</button>
+      </div>
+    </form>
+  `);
+  $('#prod-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    ['cost_price','selling_price','stock_quantity','low_stock_threshold'].forEach(k => fd[k] = Number(fd[k]||0));
+    ['category_id','supplier_id'].forEach(k => { if(!fd[k]) fd[k]=null; });
+    const q = p.id ? supa.from('products').update(fd).eq('id', p.id) : supa.from('products').insert(fd);
+    const {error} = await q;
+    if (error) return toast(error.message,'error');
+    toast(p.id?'Updated':'Created');
+    closeModal(); renderProducts();
+  };
+}
+
+async function deleteProduct(id) {
+  if (!confirm('Delete this product?')) return;
+  const {error} = await supa.from('products').delete().eq('id', id);
+  if (error) return toast(error.message,'error');
+  toast('Deleted'); renderProducts();
+}
+
+/* =====================================================================
+   GENERIC CRUD PAGE (Categories, Suppliers, Customers, Expenses)
+===================================================================== */
+function makeCrudPage({table, title, subtitle, columns, fields}) {
+  return async function() {
+    $('#page-content').innerHTML = `
+      <div class="flex justify-between items-center mb-6">
+        <div><h1 class="text-3xl font-bold">${title}</h1><p class="text-gray-500">${subtitle}</p></div>
+        <button class="btn-primary" onclick="crudModal('${table}', null)">+ New</button>
+      </div>
+      <div class="stat-card overflow-x-auto">
+        <table><thead><tr>${columns.map(c=>`<th>${c.label}</th>`).join('')}<th></th></tr></thead>
+        <tbody id="crud-tbody"><tr><td colspan="${columns.length+1}" class="text-center text-gray-400">Loading…</td></tr></tbody></table>
+      </div>
+    `;
+    if (!await requireSupa()) return;
+    window._crud = { table, columns, fields };
+    await renderCrud();
+  };
+}
+
+async function renderCrud() {
+  const {table, columns} = window._crud;
+  const {data, error} = await supa.from(table).select('*').order('created_at',{ascending:false});
+  if (error) return toast(error.message,'error');
+  $('#crud-tbody').innerHTML = (data||[]).map(row => `
+    <tr>${columns.map(c => `<td>${c.render?c.render(row):row[c.key]??'—'}</td>`).join('')}
+      <td class="text-right">
+        <button class="btn-secondary" onclick='crudModal("${table}", ${JSON.stringify(row).replace(/'/g,"&apos;")})'>Edit</button>
+        <button class="btn-danger" onclick="crudDelete('${table}','${row.id}')">Delete</button>
+      </td>
+    </tr>`).join('') || `<tr><td colspan="${columns.length+1}" class="text-center text-gray-400 py-6">No data</td></tr>`;
+}
+
+function crudModal(table, row) {
+  row = row || {};
+  const {fields} = window._crud;
+  openModal(`
+    <h2 class="text-xl font-bold mb-4">${row.id?'Edit':'New'} ${table.replace(/_/g,' ')}</h2>
+    <form id="crud-form" class="space-y-3">
+      ${fields.map(f => `
+        <div><label>${f.label}${f.required?' *':''}</label>
+        ${f.type==='textarea'
+          ? `<textarea name="${f.key}" rows="2">${row[f.key]||''}</textarea>`
+          : `<input type="${f.type||'text'}" name="${f.key}" value="${row[f.key]??''}" ${f.required?'required':''}>`}
+        </div>`).join('')}
+      <div class="flex justify-end gap-2 pt-3">
+        <button type="button" class="btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn-primary">${row.id?'Update':'Create'}</button>
+      </div>
+    </form>
+  `);
+  $('#crud-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(e.target).entries());
+    fields.forEach(f => { if (f.type==='number') fd[f.key] = Number(fd[f.key]||0); });
+    const q = row.id ? supa.from(table).update(fd).eq('id', row.id) : supa.from(table).insert(fd);
+    const {error} = await q;
+    if (error) return toast(error.message,'error');
+    toast(row.id?'Updated':'Created'); closeModal(); renderCrud();
+  };
+}
+
+async function crudDelete(table, id) {
+  if (!confirm('Delete this item?')) return;
+  const {error} = await supa.from(table).delete().eq('id', id);
+  if (error) return toast(error.message,'error');
+  toast('Deleted'); renderCrud();
+}
+
+pages.categories = makeCrudPage({
+  table:'categories', title:'Categories', subtitle:'Organize your products',
+  columns:[{key:'name',label:'Name'},{key:'description',label:'Description'}],
+  fields:[{key:'name',label:'Name',required:true},{key:'description',label:'Description',type:'textarea'}]
+});
+
+pages.suppliers = makeCrudPage({
+  table:'suppliers', title:'Suppliers', subtitle:'Your product sources',
+  columns:[{key:'name',label:'Name'},{key:'contact_person',label:'Contact'},{key:'email',label:'Email'},{key:'phone',label:'Phone'}],
+  fields:[
+    {key:'name',label:'Name',required:true},
+    {key:'contact_person',label:'Contact Person'},
+    {key:'email',label:'Email',type:'email'},
+    {key:'phone',label:'Phone'},
+    {key:'address',label:'Address',type:'textarea'},
+    {key:'notes',label:'Notes',type:'textarea'},
+  ]
+});
+
+pages.customers = makeCrudPage({
+  table:'customers', title:'Customers', subtitle:'Your buyers',
+  columns:[
+    {key:'name',label:'Name'},{key:'email',label:'Email'},{key:'phone',label:'Phone'},
+    {key:'total_spent',label:'Total Spent', render:r=>fmt(r.total_spent)},
+    {key:'loyalty_points',label:'Points'}
+  ],
+  fields:[
+    {key:'name',label:'Name',required:true},
+    {key:'email',label:'Email',type:'email'},
+    {key:'phone',label:'Phone'},
+    {key:'address',label:'Address',type:'textarea'},
+    {key:'loyalty_points',label:'Loyalty Points',type:'number'},
+    {key:'notes',label:'Notes',type:'textarea'},
+  ]
+});
+
+pages.expenses = makeCrudPage({
+  table:'expenses', title:'Expenses', subtitle:'Track your spending',
+  columns:[
+    {key:'title',label:'Title'},{key:'category',label:'Category'},
+    {key:'amount',label:'Amount',render:r=>fmt(r.amount)},
+    {key:'expense_date',label:'Date',render:r=>fmtDate(r.expense_date)}
+  ],
+  fields:[
+    {key:'title',label:'Title',required:true},
+    {key:'category',label:'Category'},
+    {key:'amount',label:'Amount',type:'number',required:true},
+    {key:'expense_date',label:'Date',type:'date'},
+    {key:'notes',label:'Notes',type:'textarea'},
+  ]
+});
+
+/* =====================================================================
+   ORDERS
+===================================================================== */
+pages.orders = async function() {
+  $('#page-content').innerHTML = `
+    <div class="flex justify-between items-center mb-6">
+      <div><h1 class="text-3xl font-bold">Orders / Sales</h1><p class="text-gray-500">All transactions</p></div>
+      <button class="btn-primary" onclick="document.querySelector('[data-page=pos]').click()">+ New Sale</button>
+    </div>
+    <div class="stat-card overflow-x-auto">
+      <table>
+        <thead><tr><th>Order #</th><th>Date</th><th>Customer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th></th></tr></thead>
+        <tbody id="orders-tbody"><tr><td colspan="8" class="text-center text-gray-400">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  `;
+  if (!await requireSupa()) return;
+  const {data:orders} = await supa.from('orders').select('*, customers(name), order_items(id)').order('order_date',{ascending:false});
+  $('#orders-tbody').innerHTML = (orders||[]).map(o => `
+    <tr>
+      <td class="font-mono font-medium">${o.order_number}</td>
+      <td>${fmtDateTime(o.order_date)}</td>
+      <td>${o.customers?.name || 'Walk-in'}</td>
+      <td>${o.order_items?.length || 0}</td>
+      <td class="font-semibold">${fmt(o.total)}</td>
+      <td><span class="badge badge-blue">${o.payment_method}</span></td>
+      <td><span class="badge ${o.status==='completed'?'badge-green':o.status==='cancelled'?'badge-red':'badge-yellow'}">${o.status}</span></td>
+      <td class="text-right">
+        <button class="btn-secondary" onclick="viewOrder('${o.id}')">View</button>
+        <button class="btn-danger" onclick="deleteOrder('${o.id}')">Delete</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="8" class="text-center text-gray-400 py-6">No orders yet</td></tr>';
+};
+
+async function viewOrder(id) {
+  const {data:order} = await supa.from('orders').select('*, customers(name,email,phone), order_items(*)').eq('id',id).single();
+  if (!order) return;
+  openModal(`
+    <h2 class="text-xl font-bold mb-1">Order ${order.order_number}</h2>
+    <p class="text-gray-500 text-sm mb-4">${fmtDateTime(order.order_date)}</p>
+    <div class="bg-gray-50 p-3 rounded mb-3 text-sm">
+      <b>Customer:</b> ${order.customers?.name || 'Walk-in'}<br>
+      ${order.customers?.email ? `<b>Email:</b> ${order.customers.email}<br>`:''}
+      ${order.customers?.phone ? `<b>Phone:</b> ${order.customers.phone}<br>`:''}
+      <b>Payment:</b> ${order.payment_method} (${order.payment_status})
+    </div>
+    <table class="mb-3"><thead><tr><th>Product</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead>
+    <tbody>${order.order_items.map(i=>`
+      <tr><td>${i.product_name}</td><td>${i.quantity}</td><td>${fmt(i.unit_price)}</td><td>${fmt(i.subtotal)}</td></tr>
+    `).join('')}</tbody></table>
+    <div class="text-right text-sm space-y-1">
+      <div>Subtotal: <b>${fmt(order.subtotal)}</b></div>
+      <div>Tax: <b>${fmt(order.tax)}</b></div>
+      <div>Discount: <b>-${fmt(order.discount)}</b></div>
+      <div class="text-lg">Total: <b>${fmt(order.total)}</b></div>
+    </div>
+    <div class="flex justify-end mt-4"><button class="btn-secondary" onclick="closeModal()">Close</button></div>
+  `);
+}
+
+async function deleteOrder(id) {
+  if (!confirm('Delete this order? Stock will NOT be restored automatically.')) return;
+  const {error} = await supa.from('orders').delete().eq('id', id);
+  if (error) return toast(error.message,'error');
+  toast('Deleted'); pages.orders();
+}
+
+/* =====================================================================
+   POS — NEW SALE
+===================================================================== */
+let cart = [];
+
+pages.pos = async function() {
+  if (!await requireSupa()) { $('#page-content').innerHTML='<p>Configure Supabase first.</p>'; return; }
+  const {data:products} = await supa.from('products').select('*').eq('is_active',true).gt('stock_quantity',0);
+  const {data:customers} = await supa.from('customers').select('id,name');
+
+  $('#page-content').innerHTML = `
+    <h1 class="text-3xl font-bold mb-1">New Sale</h1>
+    <p class="text-gray-500 mb-6">Create a new order</p>
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="stat-card lg:col-span-2">
+        <input id="pos-search" placeholder="🔍 Search products..." class="mb-3" oninput="renderPosProducts()">
+        <div id="pos-products" class="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-[60vh] overflow-auto"></div>
+      </div>
+      <div class="stat-card">
+        <h3 class="font-bold mb-3">🛒 Cart</h3>
+        <div><label>Customer</label>
+          <select id="pos-customer"><option value="">Walk-in</option>
+            ${(customers||[]).map(c=>`<option value="${c.id}">${c.name}</option>`).join('')}
+          </select>
+        </div>
+        <div id="pos-cart" class="my-3 max-h-64 overflow-auto"></div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label>Tax %</label><input id="pos-tax" type="number" value="0" onchange="renderCart()"></div>
+          <div><label>Discount</label><input id="pos-disc" type="number" value="0" onchange="renderCart()"></div>
+        </div>
+        <div><label>Payment</label>
+          <select id="pos-pay"><option>cash</option><option>card</option><option>transfer</option><option>other</option></select>
+        </div>
+        <div id="pos-totals" class="mt-3 text-sm space-y-1"></div>
+        <button class="btn-primary w-full mt-3" onclick="checkout()">Complete Sale</button>
+      </div>
+    </div>
+  `;
+  window._posProducts = products || [];
+  cart = [];
+  renderPosProducts();
+  renderCart();
+};
+
+function renderPosProducts() {
+  const q = ($('#pos-search')?.value||'').toLowerCase();
+  const filtered = window._posProducts.filter(p => p.name.toLowerCase().includes(q) || (p.sku||'').toLowerCase().includes(q));
+  $('#pos-products').innerHTML = filtered.map(p => `
+    <button class="border rounded-lg p-3 text-left hover:bg-blue-50" onclick='addToCart(${JSON.stringify(p)})'>
+      <div class="font-semibold text-sm truncate">${p.name}</div>
+      <div class="text-xs text-gray-500">${p.sku}</div>
+      <div class="flex justify-between mt-1">
+        <span class="text-blue-600 font-bold">${fmt(p.selling_price)}</span>
+        <span class="text-xs text-gray-500">Stock: ${p.stock_quantity}</span>
+      </div>
+    </button>`).join('') || '<p class="text-gray-400 col-span-3 text-center py-4">No products</p>';
+}
+
+function addToCart(p) {
+  const existing = cart.find(i => i.product_id === p.id);
+  if (existing) {
+    if (existing.quantity + 1 > p.stock_quantity) return toast('Not enough stock','error');
+    existing.quantity++;
+  } else {
+    cart.push({ product_id: p.id, product_name: p.name, unit_price: Number(p.selling_price), quantity:1, max: p.stock_quantity });
+  }
+  renderCart();
+}
+
+function updateQty(i, q) {
+  q = Number(q);
+  if (q < 1) return removeCart(i);
+  if (q > cart[i].max) return toast('Not enough stock','error');
+  cart[i].quantity = q;
+  renderCart();
+}
+function removeCart(i) { cart.splice(i,1); renderCart(); }
+
+function renderCart() {
+  $('#pos-cart').innerHTML = cart.length === 0
+    ? '<p class="text-gray-400 text-sm text-center py-4">Cart is empty</p>'
+    : cart.map((i,idx) => `
+      <div class="flex justify-between items-center py-2 border-b text-sm">
+        <div class="flex-1"><div class="font-medium">${i.product_name}</div><div class="text-xs text-gray-500">${fmt(i.unit_price)}</div></div>
+        <input type="number" value="${i.quantity}" min="1" max="${i.max}" class="w-16 text-center" onchange="updateQty(${idx},this.value)">
+        <button class="text-red-500 ml-2" onclick="removeCart(${idx})">✕</button>
+      </div>`).join('');
+  const subtotal = cart.reduce((s,i)=>s+i.unit_price*i.quantity, 0);
+  const taxPct = Number($('#pos-tax')?.value||0);
+  const disc = Number($('#pos-disc')?.value||0);
+  const tax = subtotal*taxPct/100;
+  const total = subtotal + tax - disc;
+  $('#pos-totals').innerHTML = `
+    <div>Subtotal: <b>${fmt(subtotal)}</b></div>
+    <div>Tax (${taxPct}%): <b>${fmt(tax)}</b></div>
+    <div>Discount: <b>-${fmt(disc)}</b></div>
+    <div class="text-lg pt-1 border-t">Total: <b>${fmt(total)}</b></div>
+  `;
+}
+
+async function checkout() {
+  if (cart.length === 0) return toast('Cart is empty','error');
+  const subtotal = cart.reduce((s,i)=>s+i.unit_price*i.quantity, 0);
+  const taxPct = Number($('#pos-tax').value||0);
+  const disc = Number($('#pos-disc').value||0);
+  const tax = subtotal*taxPct/100;
+  const total = subtotal + tax - disc;
+
+  const order_number = 'ORD-' + Date.now().toString(36).toUpperCase();
+  const orderRow = {
+    order_number,
+    customer_id: $('#pos-customer').value || null,
+    subtotal, tax, discount:disc, total,
+    payment_method: $('#pos-pay').value,
+    payment_status: 'paid', status:'completed'
+  };
+  const {data:order, error} = await supa.from('orders').insert(orderRow).select().single();
+  if (error) return toast(error.message,'error');
+
+  // Insert items + update stock
+  const items = cart.map(i => ({
+    order_id: order.id, product_id: i.product_id, product_name: i.product_name,
+    quantity: i.quantity, unit_price: i.unit_price, subtotal: i.unit_price*i.quantity
+  }));
+  await supa.from('order_items').insert(items);
+
+  for (const i of cart) {
+    // Decrement stock
+    const {data:p} = await supa.from('products').select('stock_quantity').eq('id', i.product_id).single();
+    if (p) {
+      await supa.from('products').update({ stock_quantity: p.stock_quantity - i.quantity }).eq('id', i.product_id);
+      await supa.from('stock_movements').insert({
+        product_id: i.product_id, movement_type:'out', quantity:i.quantity, reference:order_number
+      });
+    }
+  }
+
+  // Update customer total
+  if (orderRow.customer_id) {
+    const {data:c} = await supa.from('customers').select('total_spent,loyalty_points').eq('id', orderRow.customer_id).single();
+    if (c) {
+      await supa.from('customers').update({
+        total_spent: Number(c.total_spent||0) + total,
+        loyalty_points: Number(c.loyalty_points||0) + Math.floor(total)
+      }).eq('id', orderRow.customer_id);
+    }
+  }
+
+  toast(`Sale completed: ${order_number}`);
+  cart = []; pages.pos();
+}
+
+/* =====================================================================
+   SETTINGS
+===================================================================== */
+pages.settings = function() {
+  $('#page-content').innerHTML = `
+    <h1 class="text-3xl font-bold mb-1">Settings</h1>
+    <p class="text-gray-500 mb-6">Supabase connection</p>
+    <div class="stat-card max-w-2xl">
+      <form id="settings-form" class="space-y-3">
+        <div><label>Supabase Project URL</label>
+          <input id="set-url" value="${SUPABASE_URL}" placeholder="https://xxxxx.supabase.co" required></div>
+        <div><label>Supabase anon/public Key</label>
+          <input id="set-key" value="${SUPABASE_KEY}" placeholder="eyJhbGci..." required></div>
+        <div class="text-xs text-gray-500">
+          Find these in your Supabase dashboard under <b>Project Settings → API</b>.<br>
+          The keys are stored only in your browser's local storage.
+        </div>
+        <div class="flex gap-2">
+          <button type="submit" class="btn-primary">Save & Connect</button>
+          <button type="button" class="btn-secondary" onclick="testConnection()">Test Connection</button>
+        </div>
+      </form>
+    </div>
+  `;
+  $('#settings-form').onsubmit = (e) => {
+    e.preventDefault();
+    SUPABASE_URL = $('#set-url').value.trim();
+    SUPABASE_KEY = $('#set-key').value.trim();
+    localStorage.setItem('SUPABASE_URL', SUPABASE_URL);
+    localStorage.setItem('SUPABASE_KEY', SUPABASE_KEY);
+    initSupabase();
+    toast('Saved! Reloading…');
+    setTimeout(()=>location.reload(), 800);
+  };
+};
+
+async function testConnection() {
+  const url = $('#set-url').value.trim();
+  const key = $('#set-key').value.trim();
+  if (!url || !key) return toast('Fill both fields','error');
+  try {
+    const test = supabase.createClient(url, key);
+    const {error} = await test.from('products').select('id').limit(1);
+    if (error) throw error;
+    toast('✅ Connection works!');
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+}
+
+/* =====================================================================
+   BOOT
+===================================================================== */
+pages.dashboard();
+</script>
+</body>
+</html>
